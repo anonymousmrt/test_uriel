@@ -1,0 +1,82 @@
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: csv-transformer-mysql
+    environment:
+      # MySQL container requires MYSQL_* format
+      # Uses DB_* variables from .env
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root_password}
+      MYSQL_DATABASE: ${DB_NAME:-csv_transformer}
+      MYSQL_USER: ${DB_USER:-csv_user}
+      MYSQL_PASSWORD: ${DB_PASSWORD:-csv_password}
+    ports:
+      - "3306:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./docker-entrypoint-initdb.d:/docker-entrypoint-initdb.d
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p${MYSQL_ROOT_PASSWORD:-root_password}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    command: --default-authentication-plugin=mysql_native_password
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: csv-transformer-api
+    ports:
+      - "8000:8000"
+    volumes:
+      # Mount uploads directory để persist data
+      - ./uploads:/app/uploads
+      # Mount source code for auto-reload (development only)
+      - ./src:/app/src
+      # Mount tests directory để chạy tests
+      - ./tests:/app/tests
+    environment:
+      # Optional: Set host UID/GID để match với host user (tránh permission issues)
+      # Uncomment và set UID/GID trong .env nếu gặp permission issues
+      - HOST_UID=${UID:-}
+      - HOST_GID=${GID:-}
+      # Database connection (from .env file)
+      - DB_HOST=${DB_HOST:-mysql}
+      - DB_PORT=${DB_PORT:-3306}
+      - DB_USER=${DB_USER:-csv_user}
+      - DB_PASSWORD=${DB_PASSWORD:-csv_password}
+      - DB_NAME=${DB_NAME:-csv_transformer}
+      # Test database configuration (for pytest)
+      - TEST_DB_NAME=${TEST_DB_NAME:-csv_transformer_test}
+      - TEST_DB_HOST=${TEST_DB_HOST:-${DB_HOST:-mysql}}
+      - TEST_DB_PORT=${TEST_DB_PORT:-${DB_PORT:-3306}}
+      - TEST_DB_USER=${TEST_DB_USER:-${DB_USER:-csv_user}}
+      - TEST_DB_PASSWORD=${TEST_DB_PASSWORD:-${DB_PASSWORD:-csv_password}}
+      # JWT settings
+      - SECRET_KEY=${SECRET_KEY:-your-secret-key-change-in-production}
+      - ALGORITHM=${ALGORITHM:-HS256}
+      - TOKEN_EXPIRE_HOURS=${TOKEN_EXPIRE_HOURS:-1}
+      # Authentication credentials
+      - AUTH_USERNAME=${AUTH_USERNAME:-admin}
+      - AUTH_PASSWORD=${AUTH_PASSWORD:-admin}
+      # File upload settings
+      - UPLOAD_DIR=${UPLOAD_DIR:-./uploads}
+      # Debug mode
+      - DEBUG=${DEBUG:-False}
+    depends_on:
+      mysql:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import httpx; httpx.get('http://localhost:8000/health', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  mysql_data:
+    driver: local
+
